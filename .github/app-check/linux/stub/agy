@@ -1,0 +1,5 @@
+#!/bin/bash
+echo "$*" >> "$QA_RUN/agy.log"
+[ "$1" = --version ] && { echo 1.5.24; exit 0; }
+[ "$1" = usage ] && { cat "$QA_RUN/agy.json" 2>/dev/null; exit 0; }
+exit 1
