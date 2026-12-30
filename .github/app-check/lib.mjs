@@ -83,6 +83,15 @@ const NOTICE = [
   'Maybe later'
 ]
 export const clear = async () => {
+  if (
+    await p
+      .getByText('Enable session search', { exact: true })
+      .isVisible()
+      .catch(() => false)
+  ) {
+    await p.keyboard.press('Escape')
+    await sleep(500)
+  }
   for (let i = 0; i < 8; i++) {
     const n = await p.evaluate((N) => {
       let n = 0

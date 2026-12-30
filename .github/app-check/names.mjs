@@ -1,5 +1,6 @@
 /* oxlint-disable no-unused-vars, prefer-template, unicorn/prefer-string-starts-ends-with, curly -- throwaway check scripts, never merged */
 import fs from 'node:fs'
+import { spawnSync } from 'node:child_process'
 import { execFileSync } from 'node:child_process'
 import {
   RUN,
@@ -41,6 +42,20 @@ import {
 const HOME = process.env.APP_HOME
 const F = RUN + '/names.json',
   load = () => JSON.parse(fs.readFileSync(F))
+// On Windows both programs open the system browser themselves: read the link from its command line.
+const browserLink = () => {
+  if (process.platform !== 'win32') return null
+  const r = spawnSync(
+    'powershell.exe',
+    ['-NoProfile', '-Command', 'Get-CimInstance Win32_Process | ForEach-Object CommandLine'],
+    { encoding: 'utf8' }
+  )
+  const links = (r.stdout.match(/https:\/\/[^\s"']+/g) ?? []).filter((x) =>
+    /[?&]redirect_uri=/.test(x)
+  )
+  return links.find((x) => !usedLinks.has(new URL(x).href)) ?? null
+}
+const usedLinks = new Set()
 const login = async (prov) => {
   const n0 = fs.existsSync(RUN + '/opened.log')
     ? fs
@@ -64,11 +79,14 @@ const login = async (prov) => {
               .find((x) => /authorize/.test(x))
               ?.split(' ')
               .find((x) => /^https/.test(x)) ??
+            browserLink() ??
             (await ev(
               (k) =>
                 k === 'codex'
                   ? window.api.codexAccounts.getPendingLoginUrl()
-                  : window.api.claudeAccounts.waitForSignInLink(),
+                  : navigator.userAgent.includes('Windows')
+                    ? null
+                    : window.api.claudeAccounts.waitForSignInLink(),
               prov
             ))
           )
@@ -77,6 +95,7 @@ const login = async (prov) => {
         prov + ' sign-in page'
       )
     )
+    usedLinks.add(u.href)
     log(prov, 'opened', u.origin + u.pathname)
     const r = await fetch(
       u.searchParams.get('redirect_uri') +

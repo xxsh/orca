@@ -10,7 +10,7 @@ env:
   ORCA_BACKGROUND_LAUNCH: '1'
   BUILD_RUN: ''
   FULL: macOS Windows Linux
-  SHORT: '1'
+  SHORT: ''
 defaults:
   run:
     shell: bash
@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, windows-2025]
+        os: [windows-2025]
     steps:
       - run: git config --global checkout.workers 0 && git config --global core.autocrlf false
       - uses: actions/checkout@v6
@@ -56,6 +56,11 @@ jobs:
       - run: npm install --no-fund --no-audit --prefix "$RUNNER_TEMP/agents" @anthropic-ai/claude-code@2.1.354 @openai/codex@0.177.3
       - if: runner.os == 'macOS'
         run: swiftc .github/app-check/prompts.swift -o "$RUNNER_TEMP/prompts" && echo /opt/homebrew/opt/openssl@3/bin >> "$GITHUB_PATH"
+      - name: Hook program where a release has it
+        if: runner.os == 'Windows'
+        run: |
+          node config/scripts/native-build/windows/build-windows-agent-hook.mjs
+          mkdir -p node_modules/electron/dist/resources/bin && cp native/windows-agent-hook/.build/orca-agent-hook.exe node_modules/electron/dist/resources/bin/
       - name: Close the network and block the credential store
         if: runner.os == 'Windows'
         shell: pwsh
@@ -64,6 +69,8 @@ jobs:
           Set-NetFirewallProfile -All -Enabled True
           $programs = @((Get-Command node).Source, "$PWD\node_modules\electron\dist\electron.exe", "$env:RUNNER_TEMP\out\limits\bin\claude.exe", "$env:RUNNER_TEMP\out\names\bin\claude.exe")
           $programs += Get-ChildItem "$env:RUNNER_TEMP\agents" -Recurse -Filter *.exe | ForEach-Object FullName
+          $programs += Get-ChildItem 'C:\Program Files (x86)\Microsoft\Edge\Application','C:\Program Files\Google\Chrome\Application','C:\Program Files\Mozilla Firefox' -Filter *.exe -ErrorAction SilentlyContinue | ForEach-Object FullName
+          $programs += "$PWD\node_modules\electron\dist\resources\bin\orca-agent-hook.exe"
           foreach ($p in $programs) { New-NetFirewallRule -DisplayName "app check" -Direction Outbound -Action Block -Program $p -RemoteAddress '0.0.0.1-126.255.255.255','128.0.0.0-255.255.255.254','2000::/3' | Out-Null }
           "$($programs.Count) programs may only reach this machine"
       - name: Install agy (Mac)
@@ -114,6 +121,7 @@ jobs:
           }
       - run: test '${{ steps.limits.outcome }}${{ steps.names.outcome }}' != successfailure && test '${{ steps.limits.outcome }}' != failure && test '${{ steps.names.outcome }}' != failure && test '${{ steps.schedule.outcome }}' = success
   linux:
+    if: false
     name: ubuntu-24.04
     runs-on: ubuntu-24.04
     timeout-minutes: 45
