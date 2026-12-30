@@ -1,7 +1,7 @@
 /* oxlint-disable curly, unicorn/throw-new-error, prefer-template, unicorn/prefer-node-protocol, unicorn/prefer-array-find, unicorn/prefer-ternary -- throwaway check scripts, never merged */
 process.umask(0o077)
 const fs=require('node:fs'),{join}=require('node:path'),cp=require('node:child_process'),http=require('node:http'),https=require('node:https'),crypto=require('node:crypto'),{DatabaseSync}=require('node:sqlite')
-const work=process.cwd(),{_electron}=require(join(work,'node_modules/playwright-core'))
+const work=process.cwd(),{_electron,chromium}=require(join(work,'node_modules/playwright-core'))
 const {RUNNER_TEMP:temp,QA_HEAD:head,QA_AGY:agy}=process.env,home=process.platform==='win32'?process.env.USERPROFILE:process.env.HOME
 const run=(f,args,opts={})=>cp.execFileSync(f,args,{encoding:'utf8',timeout:16000,stdio:['pipe','pipe','pipe'],...opts})
 const mac=process.platform==='darwin',win=process.platform==='win32'
@@ -15,6 +15,12 @@ const enc=x=>Buffer.from(JSON.stringify(x)).toString('base64url')
 function token(k){
  const email='qa-agy-'+k+'@example.test',now=Math.floor(Date.now()/1000)
  return JSON.stringify({auth_method:'consumer',id_token:enc({alg:'none',typ:'JWT'})+'.'+enc({iss:'https://accounts.google.com',sub:'qa_'+k,email,email_verified:true,iat:now,exp:now+3600})+'.qa',id_token_email:email,token:{access_token:'ya29.qa-fake-agy-access-'+k,refresh_token:'1//qa-fake-agy-refresh-'+k,token_type:'Bearer',expiry:new Date((now+3600)*1000).toISOString()}})
+}
+// Playwright's own launcher forces an unencrypted password store; on Linux the app starts directly.
+const direct=async o=>{
+ const port=9760+Math.floor(Math.random()*30),app=cp.spawn(require(join(work,'node_modules/electron')),[...o.args,'--remote-debugging-port='+port,'--remote-debugging-address=127.0.0.1'],{cwd:work,env:o.env,stdio:'ignore'})
+ let b;await wait(async()=>b=await chromium.connectOverCDP('http://127.0.0.1:'+port,{timeout:3000}).catch(()=>null),o.timeout)
+ return {firstWindow:async()=>{let p;await wait(()=>p=b.contexts()[0].pages()[0],40000);return p},evaluate:async()=>true,close:async()=>{const s=await b.newBrowserCDPSession();await s.send('Browser.close').catch(()=>{});await wait(()=>app.exitCode!==null||app.signalCode!==null,20000).catch(()=>app.kill())}}
 }
 let state
 function serve(req,res){
@@ -83,7 +89,7 @@ async function test(name,index){
  assert(sec('default-keychain').includes(chain)&&sec('find-generic-password','-s','gemini','-a','antigravity','-w').trim()===encoded,'fixture Keychain mismatch')
  }
  seed('a')
- log(mode,'runner HOME, temporary Keychain confirmed',run(agy,['--version'],{env}).trim().match(/\d+\.\d+\.\d+/)?.[0])
+ log(mode,mac?'runner HOME, temporary Keychain confirmed':'own home','agy',run(agy,['--version'],{env}).trim().match(/\d+\.\d+\.\d+/)?.[0])
  const devport=9720+index
  write(join(repo,'package.json'),JSON.stringify({name:'synthetic-cart',private:true,scripts:{test:'node test.cjs',dev:'node dev.cjs'}}))
  write(join(repo,'test.cjs'),"const fs=require('fs');fs.appendFileSync('starts',Date.now()+' '+process.pid+'\\n');setTimeout(()=>{const actual="+(mode==='fail'?11:10)+";const result=(actual===10?'PASS':'FAIL expected 10 got 11')+' RECEIPT_'+require('crypto').randomBytes(8).toString('hex');fs.appendFileSync('results',result+'\\n');console.log(result);process.exitCode=actual===10?0:1},60000)")
@@ -97,7 +103,7 @@ async function test(name,index){
  const check=async()=>assert(await server()===read(join(repo,'starts')).trim(),'dev server lost')
  const same=['reset','tools','status'].includes(mode)
  try{
- desktop=await _electron.launch({args:[work,...(mac?['--no-sandbox','--disable-gpu','-ApplePersistenceIgnoreState','YES','--use-mock-keychain','--password-store=basic']:win?['--no-sandbox','--disable-gpu']:['--no-sandbox','--disable-gpu','--ozone-platform=x11','--password-store=gnome-libsecret']),'--user-data-dir='+data],env,timeout:50000})
+ desktop=await (mac||win?o=>_electron.launch(o):direct)({args:[work,...(mac?['--no-sandbox','--disable-gpu','-ApplePersistenceIgnoreState','YES','--use-mock-keychain','--password-store=basic']:win?['--no-sandbox','--disable-gpu']:['--no-sandbox','--disable-gpu','--ozone-platform=x11','--password-store=gnome-libsecret']),'--user-data-dir='+data],env,timeout:50000})
  const page=await desktop.firstWindow({timeout:40000})
  await page.setViewportSize({width:1440,height:900})
  assert(await desktop.evaluate(({app},d)=>{const real=process.getBuiltinModule('fs').realpathSync;return real(app.getPath('userData'))===real(d)&&real(app.getPath('home'))===real(process.env.HOME)},data),'wrong app profile')
