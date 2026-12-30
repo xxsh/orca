@@ -219,12 +219,9 @@ export async function launch(agent, surface, text, presentation = 'background') 
   return r
 }
 export const send = (id, text) => rpc('agent.send', { id, text }, true)
-// Enter goes separately: a line and its Enter in one write count as a paste.
-export const type = async (h, text) => {
-  await rpc('terminal.send', { terminal: h, text })
-  await sleep(1200)
-  await rpc('terminal.send', { terminal: h, text: '', enter: true })
-}
+// Sent as a prompt for the agent, so the text and its Enter are not taken for a paste.
+export const type = (h, text) =>
+  rpc('terminal.send', { terminal: h, text, enter: true, agentPrompt: true })
 export const tail = async (h) =>
   ((await rpc('terminal.read', { terminal: h }).catch(() => null))?.terminal?.tail ?? []).join('\n')
 export const idle = (id, ms = 40000) =>

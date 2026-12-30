@@ -95,6 +95,21 @@ const stayed = async (prov, at, m, why) => {
     { sentElsewhere: other.length, account: acctOf(load()[prov].sid), active: await active(prov) }
   )
 }
+const terminalFacts = async (a) => {
+  const t = load()[a + 'T']
+  const h = await paneHandle(t)
+  const l = await rpc('terminal.list', {})
+  const row = (l.terminals ?? l.items ?? []).find((x) => x.handle === h)
+  log(a, 'terminal', { asked: t.handle, now: h }, row ?? 'no row')
+  log(
+    a,
+    'screen',
+    (await tail(h))
+      .split('\n')
+      .filter((x) => x.trim())
+      .slice(-14)
+  )
+}
 await run({
   async start() {
     await settings({
@@ -138,6 +153,10 @@ await run({
     await shot('on-claude-chat')
     await reveal(s.codex.sid, 'Hello codex chat')
     await shot('on-codex-chat')
+  },
+  async facts() {
+    for (const a of ['claude', 'codex']) await terminalFacts(a)
+    check('terminals read', true)
   },
   async claudeOff() {
     await providerSwitch('Claude', false)

@@ -16,30 +16,48 @@ defaults:
     shell: bash
 jobs:
   check:
-    name: ${{ matrix.os }}
+    name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2025]
+        include:
+          - {
+              name: windows-2025,
+              os: windows-2025,
+              ref: 147f99791d37110209238bca5e2d78ae9ce01f20,
+              short: ''
+            }
+          - {
+              name: windows-main,
+              os: windows-2025,
+              ref: 00972599fe6b694d75c02881df0158cdaec13aa6,
+              short: '1'
+            }
+    env:
+      APP_COMMIT: ${{ matrix.ref }}
+      SHORT: ${{ matrix.short }}
+      QA_MAIN_OFF: ${{ matrix.short }}
     steps:
       - run: git config --global checkout.workers 0 && git config --global core.autocrlf false
       - uses: actions/checkout@v6
         with: { persist-credentials: false }
+      - run: cp -r .github/app-check "$RUNNER_TEMP/app-check"
+      - uses: actions/checkout@v6
+        with: { ref: '${{ matrix.ref }}', persist-credentials: false }
       - uses: ./.github/actions/install-node-dependencies
         with:
           restore-xterm-build: 'true'
           native-runtime: electron
           persist-native-cache: 'false'
-      - run: git fetch -q --no-tags --depth=1 origin $APP_COMMIT && git diff --stat $APP_COMMIT HEAD -- . ':!.github/app-check' ':!.github/workflows/tmp-desktop-check.yml' | tee other.txt && test ! -s other.txt && rm other.txt
       - if: env.BUILD_RUN == ''
         run: pnpm run build:cli && pnpm run build:electron-vite
       - if: env.BUILD_RUN == ''
         uses: actions/upload-artifact@v7
         with:
           {
-            name: 'out-${{ matrix.os }}',
+            name: 'out-${{ matrix.name }}',
             path: out/,
             include-hidden-files: true,
             retention-days: 1
@@ -48,14 +66,14 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           {
-            name: 'out-${{ matrix.os }}',
+            name: 'out-${{ matrix.name }}',
             path: out/,
             run-id: '${{ env.BUILD_RUN }}',
             github-token: '${{ github.token }}'
           }
       - run: npm install --no-fund --no-audit --prefix "$RUNNER_TEMP/agents" @anthropic-ai/claude-code@2.1.354 @openai/codex@0.177.3
       - if: runner.os == 'macOS'
-        run: swiftc .github/app-check/prompts.swift -o "$RUNNER_TEMP/prompts" && echo /opt/homebrew/opt/openssl@3/bin >> "$GITHUB_PATH"
+        run: swiftc "$RUNNER_TEMP/app-check/prompts.swift" -o "$RUNNER_TEMP/prompts" && echo /opt/homebrew/opt/openssl@3/bin >> "$GITHUB_PATH"
       - name: Hook program where a release has it
         if: runner.os == 'Windows'
         run: |
@@ -85,37 +103,37 @@ jobs:
           irm https://antigravity.google/cli/install.ps1 | iex *> "$env:RUNNER_TEMP\setup.log"
           $agy = Get-ChildItem "$env:LOCALAPPDATA","$env:USERPROFILE\.local","$env:USERPROFILE\.agy","$env:USERPROFILE\.antigravity" -Recurse -Filter agy.exe -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
           if (-not $agy) { Get-Content "$env:RUNNER_TEMP\setup.log" -Tail 8; exit 1 }
-          Set-Content -NoNewline "$env:RUNNER_TEMP\agy-path" $agy
+          "QA_AGY=$agy" >> $env:GITHUB_ENV; "agy at $($agy.Length) characters"
           New-NetFirewallRule -DisplayName "app check" -Direction Outbound -Action Block -Program $agy -RemoteAddress '0.0.0.1-126.255.255.255','128.0.0.0-255.255.255.254','2000::/3' | Out-Null
       - name: Limits, move, restart
         id: limits
         if: contains(env.FULL, runner.os)
         continue-on-error: true
-        run: node .github/app-check/cross.mjs limits
+        run: node "$RUNNER_TEMP/app-check/cross.mjs" limits
       - name: Page, menu, narrow, Add to Orca
         id: names
         if: contains(env.FULL, runner.os) && env.SHORT != '1'
         continue-on-error: true
-        run: node .github/app-check/cross.mjs names
+        run: node "$RUNNER_TEMP/app-check/cross.mjs" names
       - name: Running schedule
         id: schedule
         continue-on-error: true
-        env: { QA_CASES: schedule-pick }
+        env: { QA_CASES: 'schedule-pick,schedule-pick-then-off' }
         run: |
-          export QA_HEAD=$APP_COMMIT QA_AGY="$(head -1 "$RUNNER_TEMP/agy-path")"; mkdir -p "$RUNNER_TEMP/schedule/home"
+          export QA_HEAD=$APP_COMMIT QA_AGY="${QA_AGY:-$(head -1 "$RUNNER_TEMP/agy-path")}"; mkdir -p "$RUNNER_TEMP/schedule/home"
           if [ "$RUNNER_OS" = macOS ]; then
-            env -u CI -u GITHUB_ACTIONS sandbox-exec -p '(version 1)(allow default)(deny network-outbound)(allow network-outbound (remote ip "localhost:*"))(allow network-outbound (remote unix-socket))' node .github/app-check/schedule.cjs
+            env -u CI -u GITHUB_ACTIONS sandbox-exec -p '(version 1)(allow default)(deny network-outbound)(allow network-outbound (remote ip "localhost:*"))(allow network-outbound (remote unix-socket))' node "$RUNNER_TEMP/app-check/schedule.cjs"
           else
-            env -u CI -u GITHUB_ACTIONS USERPROFILE="$RUNNER_TEMP\\schedule\\home" node .github/app-check/schedule.cjs
+            env -u CI -u GITHUB_ACTIONS USERPROFILE="$RUNNER_TEMP\\schedule\\home" node "$RUNNER_TEMP/app-check/schedule.cjs"
           fi
       - if: always()
         run: |
-          mkdir -p "$RUNNER_TEMP/out/keep"; cp "$RUNNER_TEMP/schedule.txt" "$RUNNER_TEMP/out/keep/" 2>/dev/null || true; cd "$RUNNER_TEMP/out" && for s in limits names; do mkdir -p keep/$s; cp -r $s/shots $s/*.txt $s/*.log $s/*.jsonl keep/$s/ 2>/dev/null || true; done
+          mkdir -p "$RUNNER_TEMP/out/keep"; cp "$RUNNER_TEMP/schedule.txt" "$RUNNER_TEMP/out/keep/" 2>/dev/null || true; cp "$RUNNER_TEMP/out/limits/userData/codex-accounts/fake-acct-a/home/hooks.json" "$RUNNER_TEMP/out/limits/userData/codex-accounts/fake-acct-a/home/config.toml" "$RUNNER_TEMP/out/keep/" 2>/dev/null || true; cd "$RUNNER_TEMP/out" && for s in limits names; do mkdir -p keep/$s; cp -r $s/shots $s/*.txt $s/*.log $s/*.jsonl keep/$s/ 2>/dev/null || true; done
       - if: always()
         uses: actions/upload-artifact@v7
         with:
           {
-            name: 'result-${{ matrix.os }}',
+            name: 'result-${{ matrix.name }}',
             path: '${{ runner.temp }}/out/keep',
             retention-days: 1
           }

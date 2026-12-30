@@ -390,6 +390,8 @@ await run({
           HOME + (a === 'codex' ? '/.codex/auth.json' : '/.claude/.credentials.json'),
           'utf8'
         )
+      // A browser that already runs would take the next link without showing it on its command line.
+      if (process.platform === 'win32') spawnSync('taskkill', ['/F', '/IM', 'msedge.exe'])
       const finish = await login(a)
       await p
         .locator(`#accounts-${a} [data-account-card] button`, { hasText: /^Add to Orca$/ })

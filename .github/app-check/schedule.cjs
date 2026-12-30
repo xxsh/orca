@@ -18,7 +18,7 @@ function token(k){
 }
 // Playwright's own launcher forces an unencrypted password store; on Linux the app starts directly.
 const direct=async o=>{
- const port=9760+Math.floor(Math.random()*30),app=cp.spawn(require(join(work,'node_modules/electron')),[...o.args,'--remote-debugging-port='+port,'--remote-debugging-address=127.0.0.1'],{cwd:work,env:o.env,stdio:'ignore'})
+ const port=9760+Math.floor(Math.random()*30),app=cp.spawn(require(join(work,'node_modules/electron')),[...o.args,'--remote-debugging-port='+port,'--remote-debugging-address=127.0.0.1'],{cwd:work,env:o.env,stdio:['ignore',fs.openSync(join(temp,'schedule-app.log'),'a'),fs.openSync(join(temp,'schedule-app.log'),'a')]})
  let b;await wait(async()=>b=await chromium.connectOverCDP('http://127.0.0.1:'+port,{timeout:3000}).catch(()=>null),o.timeout)
  return {firstWindow:async()=>{let p;await wait(()=>p=b.contexts()[0].pages()[0],40000);return p},evaluate:async()=>true,close:async()=>{const s=await b.newBrowserCDPSession();await s.send('Browser.close').catch(()=>{});await wait(()=>app.exitCode!==null||app.signalCode!==null,20000).catch(()=>app.kill())}}
 }
@@ -71,7 +71,7 @@ function mcp(req,res){
 const base=join(temp,'recovery'),cert=join(base,'cert'),key=join(base,'key'),proxy='http://127.0.0.1:9651'
 const secret=crypto.randomBytes(18).toString('hex')
 async function test(name,index){
- const picked=name==='schedule-pick',off=picked||name==='schedule-off',mode=off?'schedule':name
+ const late=name==='schedule-pick-then-off',picked=late||name==='schedule-pick',off=picked||name==='schedule-off',mode=off?'schedule':name
  state={mode,picked,requests:[],hit:0}
  const {requests}=state,root=join(base,name),data=join(root,'data'),repo=join(root,'repo'),tmp=join(root,'tmp'),chain=join(root,'fixture.keychain-db')
  const env={HOME:home,...(win?{}:{USER:process.env.USER,LOGNAME:process.env.LOGNAME}),PATH:process.env.PATH,...(win?{}:{SHELL:mac?'/bin/zsh':'/bin/bash'}),LANG:'en_US.UTF-8',USERPROFILE:home,TMP:tmp,TEMP:tmp,TMPDIR:tmp,CLAUDE_CONFIG_DIR:join(root,'.claude'),CODEX_HOME:join(root,'.codex'),ORCA_BACKGROUND_LAUNCH:'1',ORCA_E2E_HEADLESS:'1',...(win?{...Object.fromEntries(['SystemRoot','windir','ComSpec','PATHEXT','SystemDrive','ProgramFiles','ProgramFiles(x86)','ProgramData','NUMBER_OF_PROCESSORS','PROCESSOR_ARCHITECTURE','OS','USERNAME','COMPUTERNAME','PSModulePath'].filter(k=>process.env[k]).map(k=>[k,process.env[k]])),APPDATA:join(root,'Roaming'),LOCALAPPDATA:join(root,'Local'),QA_CREDENTIAL_LOG:join(temp,'schedule-credential-calls.log')}:mac?{}:{DISPLAY:process.env.DISPLAY,DBUS_SESSION_BUS_ADDRESS:process.env.DBUS_SESSION_BUS_ADDRESS,XDG_RUNTIME_DIR:process.env.XDG_RUNTIME_DIR,XDG_SESSION_TYPE:'x11'}),...(process.env.SECURITYSESSIONID?{SECURITYSESSIONID:process.env.SECURITYSESSIONID}:{}),...(process.env.__CF_USER_TEXT_ENCODING?{__CF_USER_TEXT_ENCODING:process.env.__CF_USER_TEXT_ENCODING}:{}),ORCA_E2E_HOME_DIR:home,ORCA_E2E_USER_DATA_DIR:data,ORCA_DISABLE_MACOS_LOGIN_SHELL:'1',AGY_CLI_FORCE_FILE_TOKEN_STORAGE:'1',AGY_CLI_DISABLE_AUTO_UPDATE:'true',DISABLE_AUTOUPDATER:'1',DO_NOT_TRACK:'1',HTTP_PROXY:proxy,HTTPS_PROXY:proxy,NO_PROXY:'127.0.0.1,localhost',SSL_CERT_FILE:cert,NODE_EXTRA_CA_CERTS:cert,XDG_CONFIG_HOME:join(root,'.config'),XDG_CACHE_HOME:join(root,'.cache'),XDG_DATA_HOME:join(root,'.local','share'),XDG_STATE_HOME:join(root,'.local','state'),COREPACK_ENABLE_NETWORK:'0'}
@@ -96,7 +96,7 @@ async function test(name,index){
  write(join(repo,'dev.cjs'),"const id=require('crypto').randomBytes(8).toString('hex');require('http').createServer((q,r)=>r.end(id)).listen("+devport+",'127.0.0.1',()=>{require('fs').appendFileSync('starts',id+'\\n');console.log('ready')});setTimeout(()=>process.exit(),250000)")
  const git=args=>run('git',args,{cwd:repo,env})
  git(['init','-q','-b','main']);git(['add','package.json','test.cjs','dev.cjs']);git(['-c','user.name=QA','-c','user.email=qa@example.test','commit','-qm','initial'])
- const settings={agentPermissionDefault:'full-access',agentPermissionOverrides:{},workspaceDir:join(root,'workspaces'),agentStatusHooksEnabled:true,automaticAccountSwitching:mode!=='manual',...(off?{automaticAccountSwitchingByProvider:{antigravity:false}}:{}),nativeChatAutoContinueAfterUsageLimit:true,nativeChatAutoContinueAfterUsageLimitDefaultedOn:true,nativeChatInheritShellEnvironment:false,agentDefaultSurface:'chat',nativeChatProviders:{antigravity:true},agentCmdOverrides:{antigravity:agy},automaticAccountSwitchFloors:{antigravity:Date.now()-60000},telemetry:{optedIn:false}}
+ const settings={agentPermissionDefault:'full-access',agentPermissionOverrides:{},workspaceDir:join(root,'workspaces'),agentStatusHooksEnabled:true,automaticAccountSwitching:process.env.QA_MAIN_OFF&&!late?false:mode!=='manual',...(off&&!late&&!process.env.QA_MAIN_OFF?{automaticAccountSwitchingByProvider:{antigravity:false}}:{}),nativeChatAutoContinueAfterUsageLimit:true,nativeChatAutoContinueAfterUsageLimitDefaultedOn:true,nativeChatInheritShellEnvironment:false,agentDefaultSurface:'chat',nativeChatProviders:{antigravity:true},agentCmdOverrides:{antigravity:agy},automaticAccountSwitchFloors:{antigravity:Date.now()-60000},telemetry:{optedIn:false}}
  write(join(data,'settings.json'),JSON.stringify(settings));write(join(data,'orca-data.json'),JSON.stringify({settings,onboarding:{flowVersion:4,closedAt:1,outcome:'completed',lastCompletedStep:5}}))
  let desktop,db
  const server=async()=>fetch('http://127.0.0.1:'+devport).then(r=>r.text()).catch(()=>null)
@@ -151,12 +151,14 @@ async function test(name,index){
  }else if(picked){
  await wait(()=>state.quota&&done(),65000)
  await pick(B)
+ if(late){await sleep(1500);await page.evaluate(m=>window.api.settings.set(m?{automaticAccountSwitching:false}:{automaticAccountSwitchingByProvider:{antigravity:false}}),!!process.env.QA_MAIN_OFF);log(name,'switched off',Date.now()-state.quota,'ms after the limit')}
+ for(let i=0;i<14;i++){await sleep(i?2500:300);const n=win?'not listed':cp.execFileSync('ps',['-eo','pid,lstart,args'],{encoding:'utf8'}).split('\n').filter(l=>/agy( |$).*acp|agy acp/.test(l)).map(l=>l.trim().split(/ +/)[0]).join(',');log(name,'agent processes',Date.now()-state.quota,'ms',n||'none')}
  log(name,'B picked by hand',Date.now()-state.quota,'ms after the limit, limit resets after 19000 ms, schedule due after 65000 ms')
  await wait(()=>requests.some(r=>r.tick),150000).catch(()=>{})
  await sleep(45000)
  const fired=requests.filter(r=>r.tick&&!r.cont),conts=requests.filter(r=>r.cont)
  const show=r=>r.a+'+'+Math.round((r.at-state.quota)/1000)+'s'
- log(name,'choice',JSON.stringify((await page.evaluate(()=>window.api.settings.get())).automaticAccountSwitchingByProvider),'schedule woke',fired.map(show).join(' ')||'never','reported in the chat',replies('SCHEDULE REPORTED').length,'continuations',conts.map(show).join(' ')||'none','selected is B',await selected()===B)
+ log(name,'choice',JSON.stringify((await page.evaluate(()=>window.api.settings.get()).then(s=>[s.automaticAccountSwitching,s.automaticAccountSwitchingByProvider]))),'requests on B',requests.filter(r=>r.a==='B').map(show).join(' ')||'none','schedule woke',fired.map(show).join(' ')||'never','reported in the chat',replies('SCHEDULE REPORTED').length,'continuations',conts.map(show).join(' ')||'none','selected is B',await selected()===B)
  assert(fired.length===1&&replies('SCHEDULE REPORTED').length===1,'the schedule did not report')
  assert(conts.length<=1,'continued more than once')
  }else if(off){

@@ -292,9 +292,9 @@ const drive = (f, ...cases) => {
 try {
   await up()
   if (suite === 'limits' && process.env.SHORT) {
-    drive('limits', 'start', 'on')
+    drive('limits', 'start', 'on', 'facts')
   } else if (suite === 'limits') {
-    drive('limits', 'start', 'on', 'claudeOff', 'card', 'chatSettings')
+    drive('limits', 'start', 'on', 'facts', 'claudeOff', 'card', 'chatSettings')
     await down()
     await up()
     drive('limits', 'afterRestart')
