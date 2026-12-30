@@ -1,0 +1,143 @@
+name: Plugin process trial
+
+on:
+  push:
+    branches: [plugin-process-trial]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: plugin-process-trial
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: ${{ matrix.source }} on Windows
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        source: [change, main]
+    timeout-minutes: 40
+    env:
+      NODE_OPTIONS: --max-old-space-size=4096
+      ORCA_BACKGROUND_LAUNCH: '1'
+
+    steps:
+      - name: Parallelize Windows checkout and MSBuild
+        shell: bash
+        run: |
+          git config --global checkout.workers 0
+          echo 'TrackFileAccess=false' >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Take the sources of main
+        if: matrix.source == 'main'
+        shell: bash
+        run: git fetch -q --depth=1 origin 49a120c138db0a13b93c27515912dc038757e536 && git checkout -q FETCH_HEAD -- src
+
+      - name: Prepare pinned Rust toolchain
+        id: windows-toolchain
+        shell: bash
+        run: node config/scripts/native-build/windows/windows-rust-build-scope.mjs >> "$GITHUB_OUTPUT"
+
+      - uses: ./.github/actions/install-node-dependencies
+        id: deps
+        with:
+          defer-workspace-build: 'true'
+
+      - name: Build internal packages
+        shell: bash
+        run: pnpm run build:packages
+
+      - uses: ./.github/actions/prepare-windows-package-rust
+        with:
+          restore-only: 'true'
+          toolchain: ${{ steps.windows-toolchain.outputs.toolchain }}
+          app-version: ${{ steps.windows-toolchain.outputs.app-version }}
+
+      - name: Build Windows helpers
+        shell: bash
+        run: bash .github/actions/prepare-windows-package-rust/build.sh
+
+      - uses: ./.github/actions/prepare-native-runtime
+        with:
+          native-runtime: node
+          node-version: ${{ steps.deps.outputs.node-version }}
+          persist-native-cache: 'false'
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: config/.bun-version
+          no-cache: true
+
+      - name: Build the app
+        shell: bash
+        env:
+          ORCA_CHAT_APP_PLUGINS: main
+          ORCA_CI_MAIN_SOURCEMAPS: '0'
+        run: |
+          node config/scripts/native-build/node-addons/ensure-native-runtime.mjs --runtime=electron
+          node config/scripts/cli-build/build-cli.mjs
+          node config/scripts/development/launch/run-electron-vite-targets-in-parallel.mjs
+
+      - name: Run the trial
+        timeout-minutes: 15
+        shell: bash
+        run: node tests/plugin-process-trial/start.mjs
+
+  linux:
+    name: ${{ matrix.source }} on Linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        source: [change, main]
+    env:
+      ORCA_BACKGROUND_LAUNCH: '1'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Take the sources of main
+        if: matrix.source == 'main'
+        shell: bash
+        run: git fetch -q --depth=1 origin 49a120c138db0a13b93c27515912dc038757e536 && git checkout -q FETCH_HEAD -- src
+
+      - name: Packages of the system
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y build-essential xvfb python3 libgtk-3-0t64 libnss3 libasound2t64 libgbm1
+
+      - uses: ./.github/actions/install-node-dependencies
+        id: deps
+
+      - uses: ./.github/actions/prepare-native-runtime
+        with:
+          native-runtime: electron
+          node-version: ${{ steps.deps.outputs.node-version }}
+          persist-native-cache: 'false'
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: config/.bun-version
+          no-cache: true
+
+      - name: Build the app
+        env:
+          ORCA_CHAT_APP_PLUGINS: main
+          ORCA_CI_MAIN_SOURCEMAPS: '0'
+        run: |
+          node config/scripts/native-build/node-addons/ensure-native-runtime.mjs --runtime=electron
+          node config/scripts/cli-build/build-cli.mjs
+          node config/scripts/development/launch/run-electron-vite-targets-in-parallel.mjs
+
+      - name: Run the trial
+        timeout-minutes: 15
+        run: xvfb-run --auto-servernum node tests/plugin-process-trial/start.mjs

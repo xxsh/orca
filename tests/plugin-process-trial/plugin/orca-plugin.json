@@ -1,0 +1,23 @@
+{
+  "manifestVersion": 2,
+  "publisher": "example",
+  "execution": "trusted-worker",
+  "id": "trial-chat",
+  "name": "Trial Chat",
+  "version": "0.1.0",
+  "engines": { "orca": ">=1.4.328" },
+  "main": "main.ts",
+  "contributes": {
+    "chatApps": [
+      {
+        "id": "trial-chat",
+        "name": "Trial Chat",
+        "chatApi": "trial-2",
+        "fields": [
+          { "key": "server", "title": "Server address" },
+          { "key": "token", "title": "Bot token", "secret": true }
+        ]
+      }
+    ]
+  }
+}
