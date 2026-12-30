@@ -1,0 +1,53 @@
+name: Sign-in quit check
+on:
+  push:
+    branches: [sign-in-quit-check]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, part: claude-a }
+          - { os: macos-15, part: claude-b }
+          - { os: macos-15, part: codex-a }
+          - { os: macos-15, part: codex-b }
+          - { os: ubuntu-24.04, part: claude }
+          - { os: ubuntu-24.04, part: codex }
+    env:
+      ORCA_BACKGROUND_LAUNCH: '1'
+      ORCA_BUILD_OUTPUT_CACHE: '0'
+      ORCA_TELEMETRY_DISABLED: '1'
+      NEW: 3c374ceecf36c1c4f0afdf70d15e3bae82310c20
+      OLD: c7de1bdb5fbcef896fe6a9a64bfd740d72f3bf07
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - run: |
+          echo "STARTED=$(date +%s)" >> "$GITHUB_ENV"
+          cp -R sign-in-quit-check "$RUNNER_TEMP/check"
+          mkdir "$RUNNER_TEMP/results"
+          git fetch --quiet --depth=1 https://github.com/stablyai/orca.git $NEW
+          git checkout -q --detach $NEW
+          test "$(git rev-parse HEAD)" = $NEW
+      - uses: ./.github/actions/install-node-dependencies
+        with:
+          native-runtime: electron
+          cache-pnpm-store: 'false'
+          persist-native-cache: 'false'
+      - name: Prepare builds
+        run: bash "$RUNNER_TEMP/check/build.sh" $OLD $NEW
+      - name: Check quitting
+        run: bash "$RUNNER_TEMP/check/protect.sh" ${{ matrix.part }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: results-${{ matrix.os }}-${{ matrix.part }}
+          path: ${{ runner.temp }}/results
+          retention-days: 2
