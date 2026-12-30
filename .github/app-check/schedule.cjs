@@ -18,7 +18,7 @@ function token(k){
 }
 // Playwright's own launcher forces an unencrypted password store; on Linux the app starts directly.
 const direct=async o=>{
- const port=9760+Math.floor(Math.random()*30),app=cp.spawn(require(join(work,'node_modules/electron')),[...o.args,'--remote-debugging-port='+port,'--remote-debugging-address=127.0.0.1'],{cwd:work,env:o.env,stdio:'ignore'})
+ const port=9760+Math.floor(Math.random()*30),app=cp.spawn(require(join(work,'node_modules/electron')),[...o.args,'--remote-debugging-port='+port,'--remote-debugging-address=127.0.0.1'],{cwd:work,env:o.env,stdio:['ignore',fs.openSync(join(temp,'schedule-app.log'),'a'),fs.openSync(join(temp,'schedule-app.log'),'a')]})
  let b;await wait(async()=>b=await chromium.connectOverCDP('http://127.0.0.1:'+port,{timeout:3000}).catch(()=>null),o.timeout)
  return {firstWindow:async()=>{let p;await wait(()=>p=b.contexts()[0].pages()[0],40000);return p},evaluate:async()=>true,close:async()=>{const s=await b.newBrowserCDPSession();await s.send('Browser.close').catch(()=>{});await wait(()=>app.exitCode!==null||app.signalCode!==null,20000).catch(()=>app.kill())}}
 }
@@ -96,7 +96,7 @@ async function test(name,index){
  write(join(repo,'dev.cjs'),"const id=require('crypto').randomBytes(8).toString('hex');require('http').createServer((q,r)=>r.end(id)).listen("+devport+",'127.0.0.1',()=>{require('fs').appendFileSync('starts',id+'\\n');console.log('ready')});setTimeout(()=>process.exit(),250000)")
  const git=args=>run('git',args,{cwd:repo,env})
  git(['init','-q','-b','main']);git(['add','package.json','test.cjs','dev.cjs']);git(['-c','user.name=QA','-c','user.email=qa@example.test','commit','-qm','initial'])
- const settings={agentPermissionDefault:'full-access',agentPermissionOverrides:{},workspaceDir:join(root,'workspaces'),agentStatusHooksEnabled:true,automaticAccountSwitching:mode!=='manual',...(off?{automaticAccountSwitchingByProvider:{antigravity:false}}:{}),nativeChatAutoContinueAfterUsageLimit:true,nativeChatAutoContinueAfterUsageLimitDefaultedOn:true,nativeChatInheritShellEnvironment:false,agentDefaultSurface:'chat',nativeChatProviders:{antigravity:true},agentCmdOverrides:{antigravity:agy},automaticAccountSwitchFloors:{antigravity:Date.now()-60000},telemetry:{optedIn:false}}
+ const settings={agentPermissionDefault:'full-access',agentPermissionOverrides:{},workspaceDir:join(root,'workspaces'),agentStatusHooksEnabled:true,automaticAccountSwitching:process.env.QA_MAIN_OFF?false:mode!=='manual',...(off?{automaticAccountSwitchingByProvider:{antigravity:false}}:{}),nativeChatAutoContinueAfterUsageLimit:true,nativeChatAutoContinueAfterUsageLimitDefaultedOn:true,nativeChatInheritShellEnvironment:false,agentDefaultSurface:'chat',nativeChatProviders:{antigravity:true},agentCmdOverrides:{antigravity:agy},automaticAccountSwitchFloors:{antigravity:Date.now()-60000},telemetry:{optedIn:false}}
  write(join(data,'settings.json'),JSON.stringify(settings));write(join(data,'orca-data.json'),JSON.stringify({settings,onboarding:{flowVersion:4,closedAt:1,outcome:'completed',lastCompletedStep:5}}))
  let desktop,db
  const server=async()=>fetch('http://127.0.0.1:'+devport).then(r=>r.text()).catch(()=>null)
@@ -151,6 +151,7 @@ async function test(name,index){
  }else if(picked){
  await wait(()=>state.quota&&done(),65000)
  await pick(B)
+ for(let i=0;i<14;i++){await sleep(i?2500:300);const n=cp.execFileSync('ps',['-eo','pid,lstart,args'],{encoding:'utf8'}).split('\n').filter(l=>/agy( |$).*acp|agy acp/.test(l)).map(l=>l.trim().split(/ +/)[0]).join(',');log(name,'agent processes',Date.now()-state.quota,'ms',n||'none')}
  log(name,'B picked by hand',Date.now()-state.quota,'ms after the limit, limit resets after 19000 ms, schedule due after 65000 ms')
  await wait(()=>requests.some(r=>r.tick),150000).catch(()=>{})
  await sleep(45000)

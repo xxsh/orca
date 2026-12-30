@@ -1,157 +1,54 @@
-name: temporary desktop check
+name: temporary schedule check
 on:
   push:
-    branches: [tmp/hosted-desktop-check-3]
+    branches: [tmp/hosted-schedule-check]
 permissions:
   contents: read
-  actions: read
 env:
-  APP_COMMIT: 147f99791d37110209238bca5e2d78ae9ce01f20
   ORCA_BACKGROUND_LAUNCH: '1'
-  BUILD_RUN: ''
-  FULL: macOS Windows Linux
-  SHORT: ''
 defaults:
   run:
     shell: bash
 jobs:
-  check:
-    name: ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 75
+  schedule:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2025]
-    steps:
-      - run: git config --global checkout.workers 0 && git config --global core.autocrlf false
-      - uses: actions/checkout@v6
-        with: { persist-credentials: false }
-      - uses: ./.github/actions/install-node-dependencies
-        with:
-          restore-xterm-build: 'true'
-          native-runtime: electron
-          persist-native-cache: 'false'
-      - run: git fetch -q --no-tags --depth=1 origin $APP_COMMIT && git diff --stat $APP_COMMIT HEAD -- . ':!.github/app-check' ':!.github/workflows/tmp-desktop-check.yml' | tee other.txt && test ! -s other.txt && rm other.txt
-      - if: env.BUILD_RUN == ''
-        run: pnpm run build:cli && pnpm run build:electron-vite
-      - if: env.BUILD_RUN == ''
-        uses: actions/upload-artifact@v7
-        with:
-          {
-            name: 'out-${{ matrix.os }}',
-            path: out/,
-            include-hidden-files: true,
-            retention-days: 1
-          }
-      - if: env.BUILD_RUN != ''
-        uses: actions/download-artifact@v8
-        with:
-          {
-            name: 'out-${{ matrix.os }}',
-            path: out/,
-            run-id: '${{ env.BUILD_RUN }}',
-            github-token: '${{ github.token }}'
-          }
-      - run: npm install --no-fund --no-audit --prefix "$RUNNER_TEMP/agents" @anthropic-ai/claude-code@2.1.354 @openai/codex@0.177.3
-      - if: runner.os == 'macOS'
-        run: swiftc .github/app-check/prompts.swift -o "$RUNNER_TEMP/prompts" && echo /opt/homebrew/opt/openssl@3/bin >> "$GITHUB_PATH"
-      - name: Hook program where a release has it
-        if: runner.os == 'Windows'
-        run: |
-          node config/scripts/native-build/windows/build-windows-agent-hook.mjs
-          mkdir -p node_modules/electron/dist/resources/bin && cp native/windows-agent-hook/.build/orca-agent-hook.exe node_modules/electron/dist/resources/bin/
-      - name: Close the network and block the credential store
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          Add-Content native/windows-security/index.js "`nfor (const n of ['readGenericCredential','writeGenericCredential','compareAndWriteGenericCredential']) module.exports[n] = () => { require('node:fs').appendFileSync(process.env.QA_CREDENTIAL_LOG, n + '\n'); throw new Error('blocked for this check') }"
-          Set-NetFirewallProfile -All -Enabled True
-          $programs = @((Get-Command node).Source, "$PWD\node_modules\electron\dist\electron.exe", "$env:RUNNER_TEMP\out\limits\bin\claude.exe", "$env:RUNNER_TEMP\out\names\bin\claude.exe")
-          $programs += Get-ChildItem "$env:RUNNER_TEMP\agents" -Recurse -Filter *.exe | ForEach-Object FullName
-          $programs += Get-ChildItem 'C:\Program Files (x86)\Microsoft\Edge\Application','C:\Program Files\Google\Chrome\Application','C:\Program Files\Mozilla Firefox' -Filter *.exe -ErrorAction SilentlyContinue | ForEach-Object FullName
-          $programs += "$PWD\node_modules\electron\dist\resources\bin\orca-agent-hook.exe"
-          foreach ($p in $programs) { New-NetFirewallRule -DisplayName "app check" -Direction Outbound -Action Block -Program $p -RemoteAddress '0.0.0.1-126.255.255.255','128.0.0.0-255.255.255.254','2000::/3' | Out-Null }
-          "$($programs.Count) programs may only reach this machine"
-      - name: Install agy (Mac)
-        if: runner.os == 'macOS'
-        run: |
-          curl -fsSL https://antigravity.google/cli/install.sh | bash > "$RUNNER_TEMP/setup.log" 2>&1
-          ls "$HOME/.local/bin/agy" "$HOME/.agy/bin/agy" "$HOME/.antigravity/bin/agy" 2>/dev/null > "$RUNNER_TEMP/agy-path" || true; test -s "$RUNNER_TEMP/agy-path"
-      - name: Install agy (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          irm https://antigravity.google/cli/install.ps1 | iex *> "$env:RUNNER_TEMP\setup.log"
-          $agy = Get-ChildItem "$env:LOCALAPPDATA","$env:USERPROFILE\.local","$env:USERPROFILE\.agy","$env:USERPROFILE\.antigravity" -Recurse -Filter agy.exe -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
-          if (-not $agy) { Get-Content "$env:RUNNER_TEMP\setup.log" -Tail 8; exit 1 }
-          Set-Content -NoNewline "$env:RUNNER_TEMP\agy-path" $agy
-          New-NetFirewallRule -DisplayName "app check" -Direction Outbound -Action Block -Program $agy -RemoteAddress '0.0.0.1-126.255.255.255','128.0.0.0-255.255.255.254','2000::/3' | Out-Null
-      - name: Limits, move, restart
-        id: limits
-        if: contains(env.FULL, runner.os)
-        continue-on-error: true
-        run: node .github/app-check/cross.mjs limits
-      - name: Page, menu, narrow, Add to Orca
-        id: names
-        if: contains(env.FULL, runner.os) && env.SHORT != '1'
-        continue-on-error: true
-        run: node .github/app-check/cross.mjs names
-      - name: Running schedule
-        id: schedule
-        continue-on-error: true
-        env: { QA_CASES: schedule-pick }
-        run: |
-          export QA_HEAD=$APP_COMMIT QA_AGY="$(head -1 "$RUNNER_TEMP/agy-path")"; mkdir -p "$RUNNER_TEMP/schedule/home"
-          if [ "$RUNNER_OS" = macOS ]; then
-            env -u CI -u GITHUB_ACTIONS sandbox-exec -p '(version 1)(allow default)(deny network-outbound)(allow network-outbound (remote ip "localhost:*"))(allow network-outbound (remote unix-socket))' node .github/app-check/schedule.cjs
-          else
-            env -u CI -u GITHUB_ACTIONS USERPROFILE="$RUNNER_TEMP\\schedule\\home" node .github/app-check/schedule.cjs
-          fi
-      - if: always()
-        run: |
-          mkdir -p "$RUNNER_TEMP/out/keep"; cp "$RUNNER_TEMP/schedule.txt" "$RUNNER_TEMP/out/keep/" 2>/dev/null || true; cd "$RUNNER_TEMP/out" && for s in limits names; do mkdir -p keep/$s; cp -r $s/shots $s/*.txt $s/*.log $s/*.jsonl keep/$s/ 2>/dev/null || true; done
-      - if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          {
-            name: 'result-${{ matrix.os }}',
-            path: '${{ runner.temp }}/out/keep',
-            retention-days: 1
-          }
-      - run: test '${{ steps.limits.outcome }}${{ steps.names.outcome }}' != successfailure && test '${{ steps.limits.outcome }}' != failure && test '${{ steps.names.outcome }}' != failure && test '${{ steps.schedule.outcome }}' = success
-  linux:
-    if: false
-    name: ubuntu-24.04
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
+        include:
+          - { name: head, ref: 147f99791d37110209238bca5e2d78ae9ce01f20, patch: '', off: '' }
+          - {
+              name: head-line56,
+              ref: 147f99791d37110209238bca5e2d78ae9ce01f20,
+              patch: '1',
+              off: ''
+            }
+          - { name: main-off, ref: 30f0486af897fe0542b8292a1671d73b64005569, patch: '', off: '1' }
     steps:
       - uses: actions/checkout@v6
         with: { persist-credentials: false }
+      - run: cp -r .github/app-check "$RUNNER_TEMP/app-check"
+      - uses: actions/checkout@v6
+        with: { ref: '${{ matrix.ref }}', persist-credentials: false }
+      - if: matrix.patch != ''
+        run: |
+          f=src/main/native-chat/agent-session-wire/delivery/structured-agent-session-outgrown-retirement.ts
+          sed -i 's/holdsAccountSwitch: () => switchingOn() \&\& scheduled(),/holdsAccountSwitch: () => scheduled(),/' $f && git diff --stat && test -n "$(git diff --name-only)"
       - run: bash .github/scripts/install-ubuntu-apt-packages.sh xvfb dbus gnome-keyring libsecret-tools libglib2.0-bin
       - uses: ./.github/actions/install-node-dependencies
         with:
-          restore-xterm-build: 'true'
-          native-runtime: electron
-          persist-native-cache: 'false'
+          { restore-xterm-build: 'true', native-runtime: electron, persist-native-cache: 'false' }
       - run: pnpm run build:cli && pnpm run build:electron-vite
-      - run: npm install --no-fund --no-audit --prefix "$RUNNER_TEMP/agents" @anthropic-ai/claude-code@2.1.354 @openai/codex@0.177.3
-      - run: curl -fsSL https://antigravity.google/cli/install.sh | bash > "$RUNNER_TEMP/setup.log" 2>&1; ls "$HOME/.local/bin/agy" "$HOME/.agy/bin/agy" "$HOME/.antigravity/bin/agy" 2>/dev/null > "$RUNNER_TEMP/agy-path" || true; tail -3 "$RUNNER_TEMP/setup.log"; test -s "$RUNNER_TEMP/agy-path"
-      - name: One limit, one restart
-        id: limits
-        if: contains(env.FULL, runner.os)
-        continue-on-error: true
-        run: |
-          export OUT=$RUNNER_TEMP/out B=$RUNNER_TEMP/agents/node_modules/.bin; mkdir -p $OUT
-          sudo unshare --net bash -c "ip link set lo up; exec setpriv --reuid=$(id -u) --regid=$(id -g) --init-groups env -u CI -u GITHUB_ACTIONS HOME=$HOME PATH=$PATH OUT=$OUT SHORT=$SHORT WT=$PWD CLAUDE_BIN=$(realpath $B/claude) CODEX_BIN=$(realpath $B/codex) APP_COMMIT=$APP_COMMIT bash .github/app-check/linux/case.sh"
-      - name: Running schedule, provider switched off and on
-        id: schedule
-        continue-on-error: true
-        run: |
-          sudo unshare --net bash -c "ip link set lo up; exec setpriv --reuid=$(id -u) --regid=$(id -g) --init-groups env -u CI -u GITHUB_ACTIONS HOME=$HOME PATH=$PATH RUNNER_TEMP=$RUNNER_TEMP QA_HEAD=$APP_COMMIT QA_AGY=$(head -1 $RUNNER_TEMP/agy-path) QA_CASES=schedule-pick bash .github/app-check/schedule.sh"
-      - if: always()
-        run: mkdir -p "$RUNNER_TEMP/keep/limits"; cd "$RUNNER_TEMP/out/limits" && cp -r shots *.txt *.log *.jsonl "$RUNNER_TEMP/keep/limits/" 2>/dev/null; cp "$RUNNER_TEMP/schedule/schedule.txt" "$RUNNER_TEMP/keep/" 2>/dev/null || true
+      - run: curl -fsSL https://antigravity.google/cli/install.sh | bash > "$RUNNER_TEMP/setup.log" 2>&1; ls "$HOME/.local/bin/agy" "$HOME/.agy/bin/agy" "$HOME/.antigravity/bin/agy" 2>/dev/null > "$RUNNER_TEMP/agy-path" || true; test -s "$RUNNER_TEMP/agy-path"
+      - run: |
+          sudo unshare --net bash -c "ip link set lo up; exec setpriv --reuid=$(id -u) --regid=$(id -g) --init-groups env -u CI -u GITHUB_ACTIONS HOME=$HOME PATH=$PATH RUNNER_TEMP=$RUNNER_TEMP QA_MAIN_OFF=${{ matrix.off }} QA_HEAD=${{ matrix.ref }} QA_AGY=$(head -1 $RUNNER_TEMP/agy-path) QA_CASES=schedule-pick bash $RUNNER_TEMP/app-check/schedule.sh"
       - if: always()
         uses: actions/upload-artifact@v7
-        with: { name: result-ubuntu-24.04, path: '${{ runner.temp }}/keep', retention-days: 1 }
-      - run: test '${{ steps.limits.outcome }}' != failure && test '${{ steps.schedule.outcome }}' = success
+        with:
+          {
+            name: 'result-${{ matrix.name }}',
+            path: '${{ runner.temp }}/schedule/schedule*',
+            retention-days: 1
+          }
