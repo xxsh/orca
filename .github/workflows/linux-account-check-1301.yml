@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: ['k1 k3', 'k2', 'k4 k5-k7', 'k6-manual', 'k6-limit-chat']
+        group: ['k1', 'k3', 'k2', 'k4 k5-k7', 'k6-manual', 'k6-limit-chat']
     steps:
       - name: Verify packages and tools
         shell: bash
@@ -428,6 +428,7 @@ jobs:
               const orcaData = {
                 settings,
                 onboarding: { flowVersion: 4, closedAt: 1, outcome: 'completed', lastCompletedStep: 5 },
+                starNag: { dismissed: true, dismissedAt: 1 },
                 ui: {
                   contextualToursAutoEligible: false,
                   usagePercentageDisplayChangeNoticeDismissed: true,
@@ -640,12 +641,12 @@ jobs:
                 let cur = r
                 for (let hop = 0; hop < 16 && cur; hop++) {
                   if (roots.has(cur.pid)) {
-                    mine.push(r)
           END
       - name: Prepare fixture
         shell: bash
         run: |
           cat >> drive.mjs <<'END'
+                    mine.push(r)
                     break
                   }
                   cur = byPid.get(cur.ppid)
@@ -816,6 +817,7 @@ jobs:
                 [this.claudeLogPath, 'claude-events.jsonl'],
                 [this.sinkLogPath, 'sink.log'],
                 [path.join(this.runDir, 'app-boot1.log'), 'app-boot1.log'],
+                [path.join(this.runDir, 'app-boot2.log'), 'app-boot2.log'],
                 [path.join(this.runDir, 'mock-secrets.log'), 'mock-secrets.log']
               ]) {
                 if (fs.existsSync(src)) fs.copyFileSync(src, path.join(OUT_DIR, `${this.name}-${suffix}`))
@@ -944,12 +946,13 @@ jobs:
 
             async ptyWrite(ptyId, text) {
               await this.page.evaluate(({ id, t }) => window.api.pty.write(id, t, 'driving'), { id: ptyId, t: text })
-            }
           END
       - name: Prepare fixture
         shell: bash
         run: |
           cat >> drive.mjs <<'END'
+            }
+
             async getScreenText(ptyId) {
               return await this.page.evaluate(async (id) => {
                 try {
@@ -1182,8 +1185,8 @@ jobs:
                 const stoppedAgyBefore = procsBefore.filter((p) => p.comm === 'agy' && p.stat.startsWith('T')).map((p) => p.pid).sort()
                 const afterIdx = env.readAgyEvents().length
 
-                // Click Restart now!
-                await restartNowBtn.click({ force: true })
+                // Click Restart now directly via DOM click so stacked toasts cannot swallow it.
+                await restartNowBtn.evaluate((el) => el.click())
                 await env.waitAgyEvent(
                   (e) => e.event === 'terminal/start' && e.account === 'B' && e.conversationId === panes.live.convId,
                   25_000,
@@ -1248,13 +1251,13 @@ jobs:
                 await env.cleanup()
               }
             })()
-
-            const autoResult = await (async () => {
           END
       - name: Prepare fixture
         shell: bash
         run: |
           cat >> drive.mjs <<'END'
+
+            const autoResult = await (async () => {
               const env = new CaseEnv('k1-auto', { surface: 'terminal', nativeChat: false, automaticAccountSwitching: true })
               try {
                 env.prepareFiles({ antigravityAccountSwitchRunningSessions: 'restart' })
@@ -1553,13 +1556,13 @@ jobs:
                 await env.ptyWrite(held.ptyId, '/exit\r')
                 await env.waitScreen(held.ptyId, /\$\s*$/, 10_000)
                 await env.ptyWrite(held.ptyId, 'bash --norc --noprofile\r')
-                await sleep(600)
-                await env.ptyWrite(held.ptyId, 'echo CODEX_SHELL_FRONT\r')
           END
       - name: Prepare fixture
         shell: bash
         run: |
           cat >> drive.mjs <<'END'
+                await sleep(600)
+                await env.ptyWrite(held.ptyId, 'echo CODEX_SHELL_FRONT\r')
                 await env.waitScreen(held.ptyId, /CODEX_SHELL_FRONT/, 10_000)
 
                 const subshellPidsBefore = env.listMyProcs().filter((p) => p.args.includes('bash --norc --noprofile')).map((p) => p.pid)
@@ -1668,7 +1671,7 @@ jobs:
                 await sleep(400)
 
                 const switchIdx = env.readClaudeEvents().length
-                await restartNowBtn.click({ force: true })
+                await restartNowBtn.evaluate((el) => el.click())
 
                 const { hit: resumedB } = await env.waitEventFrom(
                   env.claudeLogPath,
@@ -1858,13 +1861,13 @@ jobs:
                   A: { models: ALL_MODELS, currentModelId: MODEL_GEM.modelId },
                   B: { models: ALL_MODELS, currentModelId: MODEL_GEM.modelId },
                   C: { models: ALL_MODELS, currentModelId: MODEL_GEM.modelId },
-                  D: { models: ALL_MODELS, currentModelId: MODEL_GEM.modelId }
-                }
           END
       - name: Prepare fixture
         shell: bash
         run: |
           cat >> drive.mjs <<'END'
+                  D: { models: ALL_MODELS, currentModelId: MODEL_GEM.modelId }
+                }
               })
               await env.launch('boot1')
               await env.addRepo()
@@ -1988,33 +1991,76 @@ jobs:
               const stop1 = await env.stopGraceful()
               if (!stop1.graceful) throw new Error('K7 boot1 stop was not graceful')
 
+              // Capture persisted Orca records right after graceful boot1 stop
+              const persistedBeforeBoot2 = {}
+              const tpaPath = path.join(env.userData, 'terminal-pane-accounts.json')
+              if (fs.existsSync(tpaPath)) {
+                try { persistedBeforeBoot2.terminalPaneAccounts = JSON.parse(fs.readFileSync(tpaPath, 'utf8')) } catch {}
+              }
+              const hookDbPath = path.join(env.userData, 'agent-hooks', 'last-status.db')
+              persistedBeforeBoot2.lastStatusRows = sqliteQueryJson(hookDbPath, 'SELECT key, value FROM rows;').map((r) => {
+                try {
+                  const v = JSON.parse(r.value)
+                  return { key: r.key, agentType: v?.agentType, state: v?.state, session: v?.providerSession ?? null }
+                } catch {
+                  return { key: r.key }
+                }
+              })
+              const profDbPath = path.join(env.userData, 'profiles', 'local-default', 'profile-state.db')
+              const profRows = sqliteQueryJson(profDbPath, "SELECT domain, payload FROM profile_state_documents WHERE domain='workspaceSession';")
+              if (profRows[0]?.payload) {
+                try {
+                  const ws = JSON.parse(profRows[0].payload)
+                  persistedBeforeBoot2.sleepingAgentSessions = ws?.sleepingAgentSessionsByPaneKey ?? null
+                } catch {}
+              }
+
               // Cold restart Orca on the SAME userData, HOME, and private D-Bus + mock.py!
               const agyBoot2Idx = env.readAgyEvents().length
               const codexBoot2Idx = env.readCodexEvents().length
               const claudeBoot2Idx = env.readClaudeEvents().length
               await env.launch('boot2')
-              await sleep(2500)
+              await sleep(3000)
 
               const listAfter = await env.rpc('accounts.antigravityList', { runtime: 'host' })
               const cAfter = listAfter.accounts.find((a) => a.id === ids.c)
               const codexListAfter = await env.page.evaluate(() => window.api.codexAccounts.list())
               const claudeListAfter = await env.page.evaluate(() => window.api.claudeAccounts.list())
 
-              // Wake all tabs/panes after cold restart
+              // Wake all tabs/panes after cold restart (two passes, clicking safe left offset of each tab)
               const clickResumeIfVisible = async () => {
                 const btn = env.page.locator('[data-terminal-sleeping-pane] button:visible').filter({ hasText: /Resume this terminal|^Resume$/i }).first()
                 if (await btn.isVisible().catch(() => false)) {
                   await btn.click({ force: true }).catch(() => {})
-                  await sleep(1500)
+                  await sleep(1800)
+                  return true
+                }
+                const overlay = env.page.locator('[data-terminal-sleeping-pane]:visible').first()
+                if (await overlay.isVisible().catch(() => false)) {
+                  await overlay.click({ force: true }).catch(() => {})
+                  await sleep(1800)
+                  return true
+                }
+                return false
+              }
+              const tabWakeLog = []
+              await clickResumeIfVisible()
+              for (let pass = 1; pass <= 2; pass++) {
+                const tabs = await env.page.locator('[data-tab-id]:visible').all()
+                for (let ti = 0; ti < tabs.length; ti++) {
+                  const label = ((await tabs[ti].innerText().catch(() => '')) || '').replace(/\s+/g, ' ').trim()
+                  await tabs[ti].click({ position: { x: 24, y: 12 }, force: true, timeout: 2500 }).catch(() => {})
+                  await sleep(2000)
+                  const clickedOverlay = await clickResumeIfVisible()
+                  const curPtys = await env.ptys()
+                  tabWakeLog.push({ pass, idx: ti, label, clickedOverlay, ptyCount: curPtys.length })
+                  if (pass === 1 && /SEED_K7_AGY/i.test(label)) {
+                    await env.snap('k7-agy-tab.png')
+                  }
                 }
               }
-              await clickResumeIfVisible()
-              const tabs = await env.page.locator('[data-tab-id]:visible').all()
-              for (const tab of tabs) {
-                await tab.click({ force: true, timeout: 2000 }).catch(() => {})
-                await sleep(1500)
-                await clickResumeIfVisible()
-              }
+              const agyBoot2Pty = (await env.ptys()).find((p) => p.paneKey === agyPane.paneKey)
+              const agyBoot2Screen = agyBoot2Pty ? (await env.getScreenText(agyBoot2Pty.id)).slice(-600) : null
               await sleep(2000)
 
               // Wait for each terminal's agent to come back on B with the same conversation ID
@@ -2075,6 +2121,10 @@ jobs:
                   codex: codexResumed ? { account: codexResumed.account, convId: codexResumed.conversationId, resumed: codexResumed.resumed } : null,
                   claude: claudeResumed ? { account: claudeResumed.account, convId: claudeResumed.conversationId, resumed: claudeResumed.resumed } : null
                 },
+                persistedBeforeBoot2,
+                tabWakeLog,
+                agyBoot2PtyFound: Boolean(agyBoot2Pty),
+                agyBoot2Screen,
                 postRestartLogins,
                 hostBefore,
                 hostAfter,
@@ -2115,7 +2165,11 @@ jobs:
               await env.launch('boot1')
               await env.addRepo()
               const ids = await env.seedAntigravityAccounts('a')
-
+          END
+      - name: Prepare fixture
+        shell: bash
+        run: |
+          cat >> drive.mjs <<'END'
               await env.page.evaluate(() => window.api.rateLimits.refreshAntigravity())
               const launchChat = async (text) => {
                 const launched = await env.rpc('agent.launch', {
@@ -2165,11 +2219,6 @@ jobs:
                   reject(new Error('B usage probe did not start'))
                 }, 22_000).unref()
               })
-          END
-      - name: Prepare fixture
-        shell: bash
-        run: |
-          cat >> drive.mjs <<'END'
               await env.page.evaluate(() => {
                 void window.api.rateLimits.fetchInactiveAntigravityAccounts(true)
               })
@@ -2773,6 +2822,7 @@ jobs:
                 conversationId,
                 model: currentModel,
                 transcriptPath: tPath,
+                cwd,
                 lastUserInput: promptText
               })
 
@@ -2784,6 +2834,7 @@ jobs:
                     conversationId,
                     model: currentModel,
                     transcriptPath: tPath,
+                    cwd,
                     fullyIdle: true,
                     terminationReason: 'ERROR',
                     error: notice
@@ -2798,6 +2849,7 @@ jobs:
                   conversationId,
                   model: currentModel,
                   transcriptPath: tPath,
+                  cwd,
                   fullyIdle: true,
                   terminationReason: 'COMPLETED'
                 })
@@ -2913,14 +2965,14 @@ jobs:
                 fail(msg.id, -32000, 'Authentication required')
                 return
               }
-              reply(msg.id, { sessions: [...sessions.entries()].map(([sessionId, s]) => ({ sessionId, cwd: s.cwd })) })
-              return
-            }
           END
       - name: Prepare fixture
         shell: bash
         run: |
           cat >> standin-agy.mjs <<'END'
+              reply(msg.id, { sessions: [...sessions.entries()].map(([sessionId, s]) => ({ sessionId, cwd: s.cwd })) })
+              return
+            }
             if (method === 'session/new') {
               const sid = crypto.randomUUID()
               sessions.set(sid, { cwd: params.cwd || process.cwd(), currentModelId: cfg.currentModelId, mode: 'default', turnCount: 0, stepIndex: 0 })
@@ -3627,13 +3679,45 @@ jobs:
               exit 1
             fi
             echo "loopback only $n" >> evidence/network
+            case_rc=0
             sudo setpriv --reuid="$(id -u)" --regid="$QA_GID" --clear-groups -- \
               env -i PATH="$PATH" HOME="$HOME" USERPROFILE="$HOME" SHELL=/bin/bash LANG=C.UTF-8 \
               WORKTREE="$PWD" QA_ROOT="$QA_ROOT" OUT_DIR="$OUT_DIR" \
               CDP_PORT="$CDP_PORT" SINK_PORT="$SINK_PORT" \
               ELECTRON_BIN="$ELECTRON_BIN" EXPECTED_HOST_SHA="$EXPECTED_HOST_SHA" \
               ORCA_BACKGROUND_LAUNCH=1 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
-              node drive.mjs --cases "$n"
+              node drive.mjs --cases "$n" || case_rc=$?
+            any_fail=0
+            if [ "$case_rc" -ne 0 ]; then
+              any_fail=1
+            else
+              for rf in "$OUT_DIR"/results-*.json; do
+                [ -f "$rf" ] || continue
+                if grep -q '"passed": false' "$rf"; then
+                  any_fail=1
+                fi
+              done
+            fi
+            if [ "$any_fail" -ne 0 ]; then
+              echo "Case $n failed on hourly; repeating on packaged v1.4.327..." | tee -a evidence/driver.log
+              if [ ! -x previous/opt/Orca/orca-ide ]; then
+                curl -fsSL --retry 2 "https://github.com/stablyai/orca/releases/download/v1.4.327/orca-ide_1.4.327_amd64.deb" -o old.deb
+                echo "9e3226c6688f91e1f41ca586917ae042244069f24495fb076164b45f16085ab9  old.deb" | sha256sum -c -
+                test "$(openssl dgst -binary -sha512 old.deb | base64 -w0)" = "28RJ6NTYeq5ulLPeOomRPEhrleqv2VDZyYSGZXBssQ44SOX7EcmVkX5Q4rqqZZO1P2mfn2GCzd6HjC7ZfAwl+g=="
+                dpkg-deb -x old.deb previous
+                dpkg-deb -f old.deb Version | tee evidence/previous-version
+              fi
+              mkdir -p "$OUT_DIR/v14327"
+              OLD_HOST_SHA="$(sha256sum previous/opt/Orca/resources/bin/orca-terminal-host | awk '{print $1}')"
+              sudo setpriv --reuid="$(id -u)" --regid="$QA_GID" --clear-groups -- \
+                env -i PATH="$PATH" HOME="$HOME" USERPROFILE="$HOME" SHELL=/bin/bash LANG=C.UTF-8 \
+                WORKTREE="$PWD" QA_ROOT="$QA_ROOT" OUT_DIR="$OUT_DIR/v14327" \
+                CDP_PORT="$CDP_PORT" SINK_PORT="$SINK_PORT" \
+                ELECTRON_BIN="$PWD/previous/opt/Orca/orca-ide" EXPECTED_HOST_SHA="$OLD_HOST_SHA" \
+                ORCA_BACKGROUND_LAUNCH=1 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
+                node drive.mjs --cases "$n" || true
+              exit 1
+            fi
             sleep 2
           done
       - uses: actions/upload-artifact@v4
@@ -3642,14 +3726,16 @@ jobs:
           name: linux-check-${{ strategy.job-index }}
           path: |
             evidence/version
+            evidence/previous-version
             evidence/checksum
             evidence/network
             evidence/bus.log
             evidence/*events.jsonl
             evidence/*sink.log
-            evidence/*app-boot1.log
+            evidence/*app-boot*.log
             evidence/*mock-secrets.log
             evidence/results-*.json
             evidence/driver.log
             evidence/*.png
+            evidence/v14327/**
           retention-days: 1
