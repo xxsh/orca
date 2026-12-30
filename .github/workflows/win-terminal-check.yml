@@ -1,0 +1,48 @@
+name: Windows terminal check
+on:
+  push:
+    branches: [win-terminal-check-r5]
+permissions:
+  contents: read
+jobs:
+  terminal:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      ORCA_BACKGROUND_LAUNCH: '1'
+      ORCA_BUILD_OUTPUT_CACHE: '0'
+      ORCA_TELEMETRY_DISABLED: '1'
+    steps:
+      - name: Parallelize checkout
+        shell: bash
+        run: git config --global checkout.workers 0
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Stage check files
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD^)" = 653558b38915a80578355559fa9232550b8ec34a
+          cp -R terminal-check "$RUNNER_TEMP/check"
+          mkdir -p "$RUNNER_TEMP/results"
+      - uses: ./.github/actions/install-node-dependencies
+        with:
+          native-runtime: electron
+          cache-pnpm-store: 'false'
+          persist-native-cache: 'false'
+      - name: Prepare builds
+        shell: pwsh
+        run: |
+          & "$env:RUNNER_TEMP/check/build.ps1" -HeadSha 653558b38915a80578355559fa9232550b8ec34a
+      - name: Check terminals
+        timeout-minutes: 34
+        shell: pwsh
+        run: |
+          & "$env:RUNNER_TEMP/check/protect.ps1"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: terminal-results
+          path: ${{ runner.temp }}/results
+          retention-days: 2
