@@ -1,0 +1,48 @@
+name: Desktop terminal check
+on:
+  push:
+    branches: [terminal-check-r13]
+permissions:
+  contents: read
+jobs:
+  terminal:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      ORCA_BACKGROUND_LAUNCH: '1'
+      ORCA_BUILD_OUTPUT_CACHE: '0'
+      ORCA_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - run: |
+          if [ "$(uname)" = Linux ]; then
+            test "$(uname -m)" = x86_64
+            sudo apt-get -qq update
+            sudo apt-get -qq install -y xvfb dbus gnome-keyring libsecret-tools lsof
+          else test "$(uname -m)" = arm64; fi
+          test "$(git rev-parse HEAD^)" = 653558b38915a80578355559fa9232550b8ec34a
+          cp -R terminal-check "$RUNNER_TEMP/check"
+          mkdir "$RUNNER_TEMP/results"
+      - uses: ./.github/actions/install-node-dependencies
+        with:
+          native-runtime: electron
+          cache-pnpm-store: 'false'
+          persist-native-cache: 'false'
+      - name: Prepare builds
+        run: bash "$RUNNER_TEMP/check/build.sh" c24393c693e7fb9ba2e7b59dc6895bd9684f3a76 653558b38915a80578355559fa9232550b8ec34a
+      - name: Check terminals
+        timeout-minutes: 37
+        run: bash "$RUNNER_TEMP/check/protect.sh"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: terminal-results-${{ matrix.os }}
+          path: ${{ runner.temp }}/results
+          retention-days: 2
