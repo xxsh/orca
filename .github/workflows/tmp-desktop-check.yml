@@ -18,24 +18,36 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: head, ref: 147f99791d37110209238bca5e2d78ae9ce01f20, patch: '', off: '' }
           - {
-              name: head-line56,
-              ref: 147f99791d37110209238bca5e2d78ae9ce01f20,
-              patch: '1',
-              off: ''
+              name: before-fix,
+              ref: 0544c92e6aaaaf6e669548518065fc7568eebaca,
+              off: '',
+              cases: schedule-pick-then-off
             }
-          - { name: main-off, ref: 30f0486af897fe0542b8292a1671d73b64005569, patch: '', off: '1' }
+          - {
+              name: head,
+              ref: 147f99791d37110209238bca5e2d78ae9ce01f20,
+              off: '',
+              cases: schedule-pick-then-off
+            }
+          - {
+              name: main,
+              ref: 00972599fe6b694d75c02881df0158cdaec13aa6,
+              off: '1',
+              cases: schedule-pick-then-off
+            }
+          - {
+              name: main-with-94072,
+              ref: dff00e94ba17f26bee1df306698ffccc1310afb6,
+              off: '1',
+              cases: schedule-pick
+            }
     steps:
       - uses: actions/checkout@v6
         with: { persist-credentials: false }
       - run: cp -r .github/app-check "$RUNNER_TEMP/app-check"
       - uses: actions/checkout@v6
         with: { ref: '${{ matrix.ref }}', persist-credentials: false }
-      - if: matrix.patch != ''
-        run: |
-          f=src/main/native-chat/agent-session-wire/delivery/structured-agent-session-outgrown-retirement.ts
-          sed -i 's/holdsAccountSwitch: () => switchingOn() \&\& scheduled(),/holdsAccountSwitch: () => scheduled(),/' $f && git diff --stat && test -n "$(git diff --name-only)"
       - run: bash .github/scripts/install-ubuntu-apt-packages.sh xvfb dbus gnome-keyring libsecret-tools libglib2.0-bin
       - uses: ./.github/actions/install-node-dependencies
         with:
@@ -43,7 +55,7 @@ jobs:
       - run: pnpm run build:cli && pnpm run build:electron-vite
       - run: curl -fsSL https://antigravity.google/cli/install.sh | bash > "$RUNNER_TEMP/setup.log" 2>&1; ls "$HOME/.local/bin/agy" "$HOME/.agy/bin/agy" "$HOME/.antigravity/bin/agy" 2>/dev/null > "$RUNNER_TEMP/agy-path" || true; test -s "$RUNNER_TEMP/agy-path"
       - run: |
-          sudo unshare --net bash -c "ip link set lo up; exec setpriv --reuid=$(id -u) --regid=$(id -g) --init-groups env -u CI -u GITHUB_ACTIONS HOME=$HOME PATH=$PATH RUNNER_TEMP=$RUNNER_TEMP QA_MAIN_OFF=${{ matrix.off }} QA_HEAD=${{ matrix.ref }} QA_AGY=$(head -1 $RUNNER_TEMP/agy-path) QA_CASES=schedule-pick bash $RUNNER_TEMP/app-check/schedule.sh"
+          sudo unshare --net bash -c "ip link set lo up; exec setpriv --reuid=$(id -u) --regid=$(id -g) --init-groups env -u CI -u GITHUB_ACTIONS HOME=$HOME PATH=$PATH RUNNER_TEMP=$RUNNER_TEMP QA_MAIN_OFF=${{ matrix.off }} QA_HEAD=${{ matrix.ref }} QA_AGY=$(head -1 $RUNNER_TEMP/agy-path) QA_CASES=${{ matrix.cases }} bash $RUNNER_TEMP/app-check/schedule.sh"
       - if: always()
         uses: actions/upload-artifact@v7
         with:
