@@ -236,6 +236,15 @@ const again = async (of: number) => {
   await whole(of)
   same(names(living()), ['helper', 'orphan', 'plugin'])
 }
+// A quit first, so that the key for the saved login is on the disk before the first hard end.
+await check('Orca quits and starts again: one set', async () => {
+  const of = await whole()
+  const proc = app.process()
+  void app.close().catch(() => undefined)
+  await ended(proc)
+  await gone(of, 5_000)
+  await again(of)
+})
 await check('Orca is ended the hard way', async () => {
   const of = await whole()
   const proc = app.process()

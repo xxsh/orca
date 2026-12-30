@@ -2,10 +2,11 @@ import type { OrcaWorkerApi } from 'orca/worker'
 
 type Files = { appendFileSync(path: string, text: string): void; existsSync(path: string): boolean }
 type Children = {
-  spawn(command: string, args: string[], options: { env: object; stdio: string }): void
+  spawn(command: string, args: string[], options: { env: object; stdio: string; detached: boolean; windowsHide: boolean }): void
 }
 declare const process: {
   pid: number
+  platform: string
   env: object
   execPath: string
   exit(code: number): never
@@ -29,14 +30,16 @@ export default function activate(orca: OrcaWorkerApi) {
       const stay = `setInterval(() => {}, 1000)`
       const note = (what: string) =>
         `require('fs').appendFileSync(require('path').join(process.env.TRIAL_FOLDER,'pids'),['${what}',process.pid,process.env.TRIAL_OF].join(' ')+'\\n')`
-      const options = { env, stdio: 'ignore' }
+      // On Windows Node ends its children with itself unless they are detached.
+      const detached = process.platform === 'win32'
+      const options = { env, stdio: 'ignore', detached, windowsHide: true }
       spawn(process.execPath, ['-e', `${note('helper')};${stay}`], options)
       const orphan = JSON.stringify(`${note('orphan')};${stay}`)
       spawn(
         process.execPath,
         [
           '-e',
-          `require('child_process').spawn(process.execPath,['-e',${orphan}],{stdio:'ignore'}).unref();setTimeout(()=>process.exit(0),300)`
+          `require('child_process').spawn(process.execPath,['-e',${orphan}],{stdio:'ignore',windowsHide:true,detached:${detached}}).unref();setTimeout(()=>process.exit(0),300)`
         ],
         options
       )

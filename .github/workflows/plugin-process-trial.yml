@@ -38,7 +38,7 @@ jobs:
       - name: Take the sources of main
         if: matrix.source == 'main'
         shell: bash
-        run: git fetch -q --depth=1 origin 49a120c138db0a13b93c27515912dc038757e536 && git checkout -q FETCH_HEAD -- src
+        run: git fetch -q --depth=1 origin 864c3565f4f3bc62af1cfe3a778d9d0d0b5f45c9 && git checkout -q FETCH_HEAD -- src
 
       - name: Prepare pinned Rust toolchain
         id: windows-toolchain
@@ -108,7 +108,7 @@ jobs:
       - name: Take the sources of main
         if: matrix.source == 'main'
         shell: bash
-        run: git fetch -q --depth=1 origin 49a120c138db0a13b93c27515912dc038757e536 && git checkout -q FETCH_HEAD -- src
+        run: git fetch -q --depth=1 origin 864c3565f4f3bc62af1cfe3a778d9d0d0b5f45c9 && git checkout -q FETCH_HEAD -- src
 
       - name: Packages of the system
         run: |
